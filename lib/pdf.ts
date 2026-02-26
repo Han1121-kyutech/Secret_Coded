@@ -78,7 +78,9 @@ export async function imagesToPdf(files: File[]): Promise<ImagesToPdfResult> {
     }
 
     const pdfBytes = await pdfDoc.save();
-    const blob = new Blob([pdfBytes], { type: "application/pdf" });
+    // pdfBytes は Uint8Array<ArrayBufferLike> なので、型安全な ArrayBuffer に切り出してから Blob 化する
+    const buffer = pdfBytes.buffer.slice(0) as ArrayBuffer;
+    const blob = new Blob([buffer], { type: "application/pdf" });
     const stamp = new Date()
       .toISOString()
       .replaceAll(":", "")
