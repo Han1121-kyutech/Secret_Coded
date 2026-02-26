@@ -1,6 +1,7 @@
 import imageCompression from "browser-image-compression";
 
 export type OutputFormat = "webp" | "png" | "jpg";
+export type InputFormat = "jpeg" | "png" | "webp" | "unknown";
 
 export type ProcessImageOptions = {
   /** 出力横幅（px）。未指定ならリサイズしない */
@@ -35,6 +36,59 @@ export function formatToExt(format: OutputFormat): string {
   }
 }
 
+function u8startsWith(buf: Uint8Array, sig: number[]) {
+  if (buf.length < sig.length) return false;
+  for (let i = 0; i < sig.length; i += 1) {
+    if (buf[i] !== sig[i]) return false;
+  }
+  return true;
+}
+
+function ascii(buf: Uint8Array, start: number, len: number) {
+  let s = "";
+  for (let i = 0; i < len && start + i < buf.length; i += 1) {
+    s += String.fromCharCode(buf[start + i]!);
+  }
+  return s;
+}
+
+export async function detectInputFormat(file: File): Promise<InputFormat> {
+  // まず MIME で判定（ただし空/不正な場合があるのでシグネチャも見る）
+  if (file.type === "image/jpeg") return "jpeg";
+  if (file.type === "image/png") return "png";
+  if (file.type === "image/webp") return "webp";
+
+  try {
+    const head = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (u8startsWith(head, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "png";
+    // JPEG: FF D8 FF
+    if (u8startsWith(head, [0xff, 0xd8, 0xff])) return "jpeg";
+    // WEBP: "RIFF"...."WEBP"
+    if (ascii(head, 0, 4) === "RIFF" && ascii(head, 8, 4) === "WEBP") return "webp";
+  } catch {
+    // ignore
+  }
+
+  return "unknown";
+}
+
+export async function validateSupportedInput(file: File): Promise<
+  | { ok: true; format: Exclude<InputFormat, "unknown"> }
+  | { ok: false; error: string }
+> {
+  const fmt = await detectInputFormat(file);
+  if (fmt === "unknown") {
+    return {
+      ok: false,
+      error:
+        "未対応の形式です。入力は JPEG / PNG / WebP のみに対応しています（PDF/HEIC/GIF等は不可）。",
+    };
+  }
+  return { ok: true, format: fmt };
+}
+
 function stripExt(name: string) {
   const i = name.lastIndexOf(".");
   return i > 0 ? name.slice(0, i) : name;
@@ -61,8 +115,11 @@ export async function processImage(
   if (!(original instanceof File)) {
     return { ok: false, error: "ファイルが不正です。", original } as const;
   }
-  if (!original.type.startsWith("image/")) {
-    return { ok: false, error: "画像ファイルではありません。", original } as const;
+
+  // “確実にできる”範囲に入力を限定（JPEG/PNG/WebPのみ）
+  const supported = await validateSupportedInput(original);
+  if (!supported.ok) {
+    return { ok: false, error: supported.error, original } as const;
   }
 
   const width =
@@ -96,7 +153,11 @@ export async function processImage(
     return { ok: true, file, original } as const;
   } catch (e) {
     const msg = e instanceof Error ? e.message : "不明なエラー";
-    return { ok: false, error: `処理に失敗しました: ${msg}`, original } as const;
+    return {
+      ok: false,
+      error: `処理に失敗しました（入力が壊れている/非対応の可能性）: ${msg}`,
+      original,
+    } as const;
   }
 }
 

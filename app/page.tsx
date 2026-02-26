@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { formatToExt, processImage, type OutputFormat } from "@/lib/image";
+import { formatToExt, processImage, validateSupportedInput, type OutputFormat } from "@/lib/image";
 
 type ItemStatus = "queued" | "processing" | "done" | "error";
 type ImageItem = {
@@ -58,6 +58,7 @@ export default function HomePage() {
   // ZIP生成
   const [zipPending, setZipPending] = useState(false);
   const [zipProgress, setZipProgress] = useState<number>(0);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // 進捗更新は頻繁に起きるので、関数参照を固定
   const updateItem = useCallback((id: string, patch: Partial<ImageItem>) => {
@@ -65,18 +66,37 @@ export default function HomePage() {
   }, []);
 
   const addFiles = useCallback((files: File[]) => {
-    const images = files.filter((f) => f.type.startsWith("image/"));
-    if (images.length === 0) return;
-    setItems((prev) => [
-      ...prev,
-      ...images.map((f) => ({
-        id: uid(),
-        original: f,
-        originalUrl: URL.createObjectURL(f),
-        status: "queued" as const,
-        progress: 0,
-      })),
-    ]);
+    if (files.length === 0) return;
+    setNotice(null);
+
+    void (async () => {
+      const accepted: File[] = [];
+      const rejected: { name: string; reason: string }[] = [];
+
+      for (const f of files) {
+        const res = await validateSupportedInput(f);
+        if (res.ok) accepted.push(f);
+        else rejected.push({ name: f.name, reason: res.error });
+      }
+
+      if (rejected.length > 0) {
+        const names = rejected.map((r) => r.name).slice(0, 6).join(", ");
+        const more = rejected.length > 6 ? ` ほか${rejected.length - 6}件` : "";
+        setNotice(`未対応のファイルを除外しました: ${names}${more}`);
+      }
+
+      if (accepted.length === 0) return;
+      setItems((prev) => [
+        ...prev,
+        ...accepted.map((f) => ({
+          id: uid(),
+          original: f,
+          originalUrl: URL.createObjectURL(f),
+          status: "queued" as const,
+          progress: 0,
+        })),
+      ]);
+    })();
   }, []);
 
   const onPickFiles = useCallback(
@@ -253,7 +273,7 @@ export default function HomePage() {
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
         multiple
         className="hidden"
         onChange={onPickFiles}
@@ -270,6 +290,12 @@ export default function HomePage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <a
+              href="/pdf"
+              className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs hover:border-emerald-500/60 hover:bg-[#06281f] transition"
+            >
+              画像→PDF
+            </a>
             <a
               href="/text"
               className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm hover:border-emerald-500/60 hover:bg-[#06281f] transition"
@@ -295,6 +321,12 @@ export default function HomePage() {
             </button>
           </div>
         </div>
+
+        {notice && (
+          <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            {notice}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:gap-6">
           <div className="md:col-span-7 lg:col-span-8">
@@ -387,7 +419,15 @@ export default function HomePage() {
 
                 <div className="rounded-lg border border-[var(--border)] bg-[#0a0a0a] p-3">
                   <p className="text-xs text-[var(--muted)]">
-                    処理はブラウザ内で完結。サーバーへアップロードしません。Qualityは主にJPG/WebP向け（PNGは効きにくい）。
+                    処理はブラウザ内で完結。サーバーへアップロードしません。入力は JPEG / PNG / WebP
+                    のみ対応。Qualityは主にJPG/WebP向け（PNGは効きにくい）。
+                  </p>
+                  <p className="mt-1 text-[10px] text-[var(--muted)]">
+                    詳細な仕様は{" "}
+                    <a href="/guide" className="underline hover:text-[var(--text)]">
+                      画像変換ガイド
+                    </a>
+                    を参照。
                   </p>
                 </div>
               </div>
