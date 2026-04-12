@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { Suspense } from "react";
+import DemoModeGuard from "./DemoModeGuard";
 
 export const metadata: Metadata = {
   title: "tekisuto — 使い捨てテキスト共有",
@@ -14,6 +16,10 @@ export default function RootLayout({
   return (
     <html lang="ja" className="dark">
       <body className="antialiased min-h-screen bg-[var(--bg)] text-[var(--text)]">
+        {/* useSearchParamsを使うコンポーネントはSuspenseで囲むのがNext.jsの鉄則 */}
+        <Suspense fallback={null}>
+          <DemoModeGuard />
+        </Suspense>
         {children}
       </body>
     </html>
