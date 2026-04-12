@@ -2,10 +2,11 @@
 
 import { nanoid } from "nanoid";
 import { createServerSupabaseClient } from "@/lib/supabase";
-import { headers, cookies } from "next/headers"; // ← cookiesを追加
+import { headers, cookies } from "next/headers";
 
 const SLUG_LENGTH = 10;
 const SLUG_MAX_LENGTH = 64;
+const MAX_USAGE = 3; // ★ 1日あたりの利用上限回数
 
 export type CreateNoteResult =
   | { ok: true; path: string; url: string }
@@ -15,23 +16,23 @@ export type CreateNoteResult =
  * テキストを DB に保存し、共有用の短い URL を返す。
  */
 export async function createNote(content: string): Promise<CreateNoteResult> {
-  // --- 【鉄壁の防衛線 v2】CookieとRefererの二重検閲 ---
+  // --- 【回数制限の防衛線】Cookieによる書き込みカウント ---
+  let currentCount = 0;
   try {
     const cookieStore = await cookies();
-    const isDemoCookie = cookieStore.get("demo_mode")?.value === "true";
+    const countStr = cookieStore.get("tekisuto_usage_count")?.value;
+    if (countStr) {
+      currentCount = parseInt(countStr, 10);
+    }
 
-    const h = await headers();
-    const referer = h.get("referer") || "";
-
-    // Cookieがデモモード、またはURLがデモモードなら強制遮断
-    if (isDemoCookie || referer.includes("demo=true")) {
+    if (currentCount >= MAX_USAGE) {
       return {
         ok: false,
-        error: "【DEMO MODE】現在データの保存は制限されています。",
+        error: `【制限】お試し利用の上限（1日${MAX_USAGE}回）に達しました。`,
       };
     }
   } catch (e) {
-    // ヘッダー取得エラー時はログを残さず無視（正常な処理へ移行）
+    // エラー時は無視して次へ
   }
   // --- 防衛線ここまで ---
 
@@ -58,6 +59,20 @@ export async function createNote(content: string): Promise<CreateNoteResult> {
       error: "保存に失敗しました。しばらくして再試行してください。",
     };
   }
+
+  // --- 【実績の記録】保存成功後、Cookieのカウントを1増やす ---
+  try {
+    const cookieStore = await cookies();
+    cookieStore.set("tekisuto_usage_count", (currentCount + 1).toString(), {
+      maxAge: 60 * 60 * 24, // 24時間で回数をリセット
+      path: "/",
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+    });
+  } catch (e) {
+    console.error("Cookie set error", e);
+  }
+  // --- 記録ここまで ---
 
   const path = `/v/${slug}`;
   let base = process.env.NEXT_PUBLIC_APP_URL;
@@ -87,6 +102,7 @@ export type GetAndBurnNoteResult =
 export async function getAndBurnNote(
   slug: string,
 ): Promise<GetAndBurnNoteResult> {
+  // ... 既存の getAndBurnNote の中身そのまま ...
   const s = typeof slug === "string" ? slug.trim() : "";
   if (!s || s.length < 6 || s.length > SLUG_MAX_LENGTH) {
     return { ok: false, error: "無効なリンクです。" };
